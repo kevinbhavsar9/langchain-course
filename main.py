@@ -1,36 +1,73 @@
 from dotenv import load_dotenv
 import os
-from langchain_core.prompts import PromptTemplate
+from langchain import hub
+from langchain.agents import AgentExecutor
+from langchain.agents.react.agent import create_react_agent
 from langchain_openai import AzureChatOpenAI
+from langchain_tavily import TavilySearch
+# from langchain_core.output_parsers.pydantic import PydanticOutputParser
+from langchain_core.prompts import PromptTemplate
+from langchain_core.runnables import RunnableLambda
+
+from prompt import REACT_PROMPT_WITH_FORMAT_INSTRUCTIONS
+from schemas import AgentResponse
 
 load_dotenv()
 
+tools =[TavilySearch()]
+
+llm= AzureChatOpenAI(
+    azure_deployment="KW-INTERNAL-4O",  # or your deployment
+    api_version="2025-01-01-preview",  # or your api version
+    temperature=0,
+    max_tokens=None,
+    timeout=None,
+    max_retries=2,
+) 
+
+structured_llm=llm.with_structured_output(schema=AgentResponse)
+
+react_prompt=hub.pull("hwchase17/react")
+
+
+
+# output parser code
+
+# output_parser=PydanticOutputParser(pydantic_object=AgentResponse)
+
+# react_prompt_with_format_instructions=PromptTemplate(
+#     template=REACT_PROMPT_WITH_FORMAT_INSTRUCTIONS,
+#     input_variables=["input","agent_scrathpad","tools","tool_names","format_instructions"]
+# ).partial(format_instructions=output_parser.get_format_instructions())
+
+
+
+agent = create_react_agent(
+    llm=llm,
+    tools=tools,
+    prompt=react_prompt
+)
+
+agent_executor= AgentExecutor(agent=agent, tools=tools,verbose=True)
+
+extract_output=RunnableLambda(lambda x: x["output"])
+
+# output parser code
+# parse_output=RunnableLambda(lambda x: output_parser.parse(x))
+
+# output parser code
+# chain=agent_executor | extract_output | parse_output
+
+# with_structured_ouput method code
+chain=agent_executor | extract_output | structured_llm
+
 def main():
-    data="""Narendra Damodardas Modi[a] (born 17 September 1950) is an Indian politician who has served as the prime minister of India since 2014. Modi was the chief minister of Gujarat from 2001 to 2014 and is the member of parliament (MP) for Varanasi. He is a member of the Bharatiya Janata Party (BJP) and of the Rashtriya Swayamsevak Sangh (RSS), a right-wing Hindutva paramilitary volunteer organisation. He is the longest-serving prime minister outside the Indian National Congress.
-
-Modi was born and raised in Vadnagar, Bombay State (present-day Gujarat), where he completed his secondary education. He was introduced to the RSS at the age of eight, becoming a full-time worker for the organisation in Gujarat in 1971. The RSS assigned him to the BJP in 1985, and he rose through the party hierarchy, becoming general secretary in 1998.[b] In 2001, Modi was appointed chief minister of Gujarat and elected to the legislative assembly soon after. His administration is considered complicit in the 2002 Gujarat riots[c] and has been criticised for its management of the crisis. According to official records, a little over 1,000 people were killed, three-quarters of whom were Muslim; independent sources estimated 2,000 deaths, mostly Muslim.[4] A Special Investigation Team appointed by the Supreme Court of India in 2012 found no evidence to initiate prosecution proceedings against him.[d] While his policies as chief minister were credited for encouraging economic growth, his administration was criticised for failing to significantly improve health, poverty and education indices in the state.[e]"""
-
-    summary_prompt="""You will be given information :{information} about the person I want you to create:
-    1) A short summary
-    2) two intresting facts about the them
-    """ 
-
-    summary_prompt_template=PromptTemplate(input_variables=["information"],template=summary_prompt)
-
-    llm = AzureChatOpenAI(
-        azure_deployment="KW-INTERNAL-4O",  # or your deployment
-        api_version="2025-01-01-preview",  # or your api version
-        temperature=0,
-        max_tokens=None,
-        timeout=None,
-        max_retries=2,
-        # other params...
+    result=chain.invoke(
+        input={
+            "input":"search for 3 job posting for AI engineer"
+        } 
     )
-
-    chain= summary_prompt_template | llm
-
-    response=chain.invoke(input={"information":data})
-    print(response.content)
+    print(result)
     
 if __name__ == "__main__":
     main()
